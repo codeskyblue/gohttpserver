@@ -104,3 +104,28 @@ th .th-sort:focus {
         height: 36px;
     }
 }
+
+/* The editor fills most of the viewport and keeps long lines scrollable
+   instead of wrapping, so indentation and code layout survive a round-trip. */
+.editor-area {
+    width: 100%;
+    min-height: 60vh;
+    font-family: SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    tab-size: 4;
+    white-space: pre;
+    overflow-wrap: normal;
+    overflow-x: auto;
+    resize: vertical;
+}
+
+.edit-toolbar {
+    margin-top: 0.75em;
+}
+
+.edit-status {
+    margin-left: 0.75em;
+    vertical-align: middle;
+}
+

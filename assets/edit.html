@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>[[.Title]]</title>
+  <link rel="shortcut icon" type="image/png" href="[[.Prefix]]/-/assets/favicon.png" />
+  <link rel="stylesheet" type="text/css" href="[[.Prefix]]/-/assets/bootstrap-3.3.5/css/bootstrap.min.css">
+  <link rel="stylesheet" type="text/css" href="[[.Prefix]]/-/assets/font-awesome-4.6.3/css/font-awesome.min.css">
+  <link rel="stylesheet" type="text/css" href="[[.Prefix]]/-/assets/css/style.css">
+  <link rel="stylesheet" type="text/css" href="[[.Prefix]]/-/assets/themes/[[.Theme]].css">
+</head>
+
+<body>
+  <nav class="navbar navbar-default">
+    <div class="container">
+      <div class="navbar-header">
+        <a class="navbar-brand" href="[[.Prefix]]/">[[.Title]]</a>
+      </div>
+      <ul class="nav navbar-nav navbar-right">
+        <li>
+          <a id="back-link" href="[[.Prefix]]/"><i class="fa fa-arrow-left"></i> Back</a>
+        </li>
+      </ul>
+    </div>
+  </nav>
+  <div class="container">
+    <div class="col-md-12">
+      <ol class="breadcrumb">
+        <li><a href="[[.Prefix]]/"><i class="fa fa-home"></i></a></li>
+        [[range .Breadcrumb]]
+        <li>[[if .Link]]<a href="[[.Path]]">[[.Name]]</a>[[else]][[.Name]][[end]]</li>
+        [[end]]
+      </ol>
+      <div class="panel panel-default">
+        <div class="panel-heading">
+          <h3 class="panel-title">
+            <i class="fa fa-file-text-o"></i> [[.FileName]]
+          </h3>
+        </div>
+        <div class="panel-body">
+          <label class="sr-only" for="editor">File content</label>
+          <textarea id="editor" class="form-control editor-area" spellcheck="false" autocomplete="off"
+            wrap="off"></textarea>
+          <div class="edit-toolbar">
+            <button id="save-button" type="button" class="btn btn-primary btn-sm" disabled>
+              Save <i class="fa fa-save"></i>
+            </button>
+            <a id="cancel-link" class="btn btn-default btn-sm" href="[[.Prefix]]/">
+              Cancel <i class="fa fa-times"></i>
+            </a>
+            <span id="edit-status" class="edit-status text-muted" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var editor = document.getElementById("editor");
+      var saveButton = document.getElementById("save-button");
+      var statusNode = document.getElementById("edit-status");
+      var backLink = document.getElementById("back-link");
+      var cancelLink = document.getElementById("cancel-link");
+
+      var filePath = window.location.pathname;
+      var directoryPath = filePath.slice(0, filePath.lastIndexOf("/") + 1);
+      // Keep token=... and the rest of the query string: saving goes through
+      // the upload endpoint, which authenticates exactly like a normal upload.
+      var saveQuery = window.location.search;
+
+      backLink.href = directoryPath;
+      cancelLink.href = directoryPath;
+
+      var dirty = false;
+      var saving = false;
+
+      function setStatus(text, isError) {
+        statusNode.textContent = text;
+        statusNode.className = "edit-status " + (isError ? "text-danger" : "text-success");
+      }
+
+      window.addEventListener("beforeunload", function (event) {
+        if (!dirty) {
+          return;
+        }
+        event.preventDefault();
+        event.returnValue = "";
+      });
+
+      editor.addEventListener("input", function () {
+        dirty = true;
+        saveButton.disabled = false;
+        setStatus("Unsaved changes", false);
+      });
+
+      editor.addEventListener("keydown", function (event) {
+        if ((event.metaKey || event.ctrlKey) && event.key === "s") {
+          event.preventDefault();
+          if (!saveButton.disabled) {
+            save();
+          }
+        }
+      });
+
+      function load() {
+        fetch(filePath + "?raw=true", { credentials: "same-origin" })
+          .then(function (response) {
+            if (!response.ok) {
+              throw new Error(response.status + " " + response.statusText);
+            }
+            return response.text();
+          })
+          .then(function (text) {
+            editor.value = text;
+            dirty = false;
+            saveButton.disabled = true;
+            setStatus("", false);
+          })
+          .catch(function (error) {
+            setStatus("Failed to load file: " + error.message, true);
+          });
+      }
+
+      function save() {
+        if (saving) {
+          return;
+        }
+        saving = true;
+        saveButton.disabled = true;
+        setStatus("Saving...", false);
+
+        var fileName = decodeURIComponent(filePath.slice(filePath.lastIndexOf("/") + 1));
+        var body = new FormData();
+        body.append("file", new Blob([editor.value], { type: "text/plain" }), fileName);
+        body.append("filename", fileName);
+
+        fetch(directoryPath + saveQuery, {
+          method: "POST",
+          body: body,
+          credentials: "same-origin",
+        })
+          .then(function (response) {
+            return response.text().then(function (text) {
+              if (!response.ok) {
+                throw new Error(response.status + " " + text);
+              }
+              var result = {};
+              try {
+                result = JSON.parse(text);
+              } catch (error) {
+                // A 2xx without a JSON body is still a successful save.
+              }
+              if (result.success === false) {
+                throw new Error(result.description || "save failed");
+              }
+            });
+          })
+          .then(function () {
+            dirty = false;
+            setStatus("Saved", false);
+          })
+          .catch(function (error) {
+            saveButton.disabled = false;
+            setStatus("Save failed: " + error.message, true);
+          })
+          .then(function () {
+            saving = false;
+          });
+      }
+
+      saveButton.addEventListener("click", save);
+      load();
+    })();
+  </script>
+</body>
+
+</html>
