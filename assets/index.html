@@ -192,6 +192,10 @@
                 </button>
               </template>
               <template v-if="f.type == 'file'">
+                <a class="btn btn-default btn-xs" v-if="auth.upload && isEditable(f.name)" v-on:click="editFile(f, $event)"
+                  href="{{getEncodePath(f.name)}}?op=edit" title="Edit">
+                  <span class="hidden-xs">Edit</span> <i class="fa fa-pencil"></i>
+                </a>
                 <a class="btn btn-default btn-xs hidden-xs" href="{{genDownloadURL(f)}}">
                   <span class="hidden-xs">Download</span>
                   <span class="glyphicon glyphicon-download-alt"></span>

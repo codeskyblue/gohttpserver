@@ -36,6 +36,11 @@ const YAMLCONF = ".ghs.yml"
 // or framing us, which is what this policy defends against.
 const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
 
+// maxEditableFileSize caps the online editor. The page loads the whole file in
+// a textarea and posts it back, so a bigger file would be slow and likely OOM
+// the browser tab instead of being useful.
+const maxEditableFileSize = 2 << 20
+
 type ApkInfo struct {
 	PackageName  string `json:"packageName"`
 	MainActivity string `json:"mainActivity"`
@@ -158,6 +163,11 @@ func (s *HTTPStaticServer) hIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.FormValue("op") == "edit" {
+		s.hEdit(w, r)
+		return
+	}
+
 	log.Println("GET", path, realPath)
 	if r.FormValue("raw") == "false" || isDir(realPath) {
 		if r.Method == "HEAD" {
@@ -177,6 +187,89 @@ func (s *HTTPStaticServer) hIndex(w http.ResponseWriter, r *http.Request) {
 		}
 		http.ServeFile(w, r, realPath)
 	}
+}
+
+type editBreadcrumb struct {
+	Name string
+	Path string
+	Link bool
+}
+
+type editPageData struct {
+	Title      string
+	Theme      string
+	Prefix     string
+	FileName   string
+	Breadcrumb []editBreadcrumb
+}
+
+// editBreadcrumbs builds the breadcrumb for the editor from the request path.
+// Segments stay percent-escaped so a file name with spaces or delimiters cannot
+// break the links.
+func editBreadcrumbs(requestPath, prefix string) []editBreadcrumb {
+	relativePath := strings.TrimPrefix(requestPath, prefix)
+	parts := strings.Split(strings.Trim(relativePath, "/"), "/")
+	if len(parts) == 1 && parts[0] == "" {
+		return nil
+	}
+	crumbs := make([]editBreadcrumb, 0, len(parts))
+	for i, part := range parts {
+		escaped := make([]string, 0, i+1)
+		for _, segment := range parts[:i+1] {
+			escaped = append(escaped, url.PathEscape(segment))
+		}
+		crumbs = append(crumbs, editBreadcrumb{
+			Name: part,
+			Path: prefix + "/" + strings.Join(escaped, "/"),
+			// The last crumb is the file being edited and has no useful target.
+			Link: i < len(parts)-1,
+		})
+	}
+	return crumbs
+}
+
+func (s *HTTPStaticServer) hEdit(w http.ResponseWriter, r *http.Request) {
+	realPath := s.getRealPath(r)
+
+	fi, err := os.Stat(realPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			http.Error(w, "File not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !fi.Mode().IsRegular() {
+		http.Error(w, "Only regular files can be edited", http.StatusBadRequest)
+		return
+	}
+	if fi.Size() > maxEditableFileSize {
+		http.Error(w, "File is too large to edit (limit 2 MB)", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	auth := s.readAccessConf(realPath)
+	// Editing reuses the upload permission: saving posts to the regular upload
+	// endpoint, so a second switch could only ever disagree with it.
+	if !auth.canUpload(r) {
+		http.Error(w, "Edit forbidden", http.StatusForbidden)
+		return
+	}
+	// .ghs.yml can only be read with delete permission, so requiring it here
+	// keeps the editor from opening a file whose content it may not load.
+	if filepath.Base(realPath) == YAMLCONF && !auth.canDelete(r) {
+		http.Error(w, "Edit forbidden", http.StatusForbidden)
+		return
+	}
+
+	renderHTML(w, "assets/edit.html", editPageData{
+		Title:      s.Title,
+		Theme:      s.Theme,
+		Prefix:     s.Prefix,
+		FileName:   filepath.Base(realPath),
+		Breadcrumb: editBreadcrumbs(r.URL.Path, s.Prefix),
+	})
 }
 
 func (s *HTTPStaticServer) hDelete(w http.ResponseWriter, req *http.Request) {

@@ -12,6 +12,9 @@ function getExtention(fname) {
 // consult these, so adding an extension cannot make them disagree.
 var imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'avif', 'tiff'];
 var videoExtensions = ['mp4', 'webm', 'ogg', 'mov', 'avi', 'mkv'];
+// Text formats the online editor can round-trip through a textarea. Binary
+// files stay read-only so a save cannot silently corrupt them.
+var editableExtensions = ['txt', 'md', 'go', 'js', 'ts', 'json', 'yml', 'yaml', 'html', 'css', 'py', 'sh', 'conf', 'log', 'csv', 'ini'];
 
 function hasExtension(name, extensions) {
   return extensions.indexOf(getExtention(name).toLowerCase()) !== -1;
@@ -358,6 +361,17 @@ var vm = new Vue({
     },
     isVideo: function (f) {
       return !!f && f.type == "file" && hasExtension(f.name, videoExtensions);
+    },
+    isEditable: function (name) {
+      return hasExtension(name, editableExtensions);
+    },
+    editFile: function (f, e) {
+      e.preventDefault();
+      // Carry the current query string so ?token=... keeps working on the
+      // editor page, where the save request needs it.
+      var search = location.search;
+      var sep = search == "" ? "?" : "&";
+      window.location.href = this.getEncodePath(f.name) + search + sep + "op=edit";
     },
     genThumbURL: function (f) {
       var url = this.getEncodePath(f.name);

@@ -23,7 +23,6 @@ func TestHTTPStaticServerSetsContentSecurityPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(root)
-
 	server := NewHTTPStaticServer(root, true)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -180,6 +179,160 @@ func TestFileListPaginationWiring(t *testing.T) {
 	paginationAt := strings.Index(template, `list-pagination`)
 	if tableEnd == -1 || paginationAt == -1 || paginationAt < tableEnd {
 		t.Fatal("file list pagination must be rendered below the table")
+	}
+}
+
+// TestEditFileReusesUploadPermission covers the online editor added for issue
+// #207: the page is only served to uploaders, directories and oversized files
+// are rejected, and saving goes back through the upload endpoint.
+func TestEditFileReusesUploadPermission(t *testing.T) {
+	root := t.TempDir()
+	files := map[string][]byte{
+		"note.txt":              []byte("hello"),
+		"sub/inner.md":          []byte("# inner"),
+		"big.txt":               bytes.Repeat([]byte("a"), maxEditableFileSize+1),
+		"protected/" + YAMLCONF: []byte("upload: true\n"),
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, content, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	server := NewHTTPStaticServer(root, true)
+	server.Upload = true
+
+	get := func(target string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		server.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		return recorder
+	}
+	post := func(filename string, content []byte) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		server.ServeHTTP(recorder, newUploadRequest(t, "/", filename, content))
+		return recorder
+	}
+
+	recorder := get("/note.txt?op=edit")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("edit page status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{`id="editor"`, `id="save-button"`, "note.txt", "beforeunload"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("edit page must contain %q", want)
+		}
+	}
+
+	// A nested file gets breadcrumb links back to its directory.
+	nested := get("/sub/inner.md?op=edit")
+	if nested.Code != http.StatusOK {
+		t.Fatalf("nested edit page status = %d, want %d", nested.Code, http.StatusOK)
+	}
+	if !strings.Contains(nested.Body.String(), `href="/sub"`) {
+		t.Fatal("nested edit page must link back to the containing directory")
+	}
+
+	if got := get("/sub?op=edit").Code; got != http.StatusBadRequest {
+		t.Fatalf("directory edit status = %d, want %d", got, http.StatusBadRequest)
+	}
+	if got := get("/big.txt?op=edit").Code; got != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized edit status = %d, want %d", got, http.StatusRequestEntityTooLarge)
+	}
+	if got := get("/missing.txt?op=edit").Code; got != http.StatusNotFound {
+		t.Fatalf("missing file edit status = %d, want %d", got, http.StatusNotFound)
+	}
+	// .ghs.yml is only readable with delete permission, so editing it needs it too.
+	if got := get("/protected/" + YAMLCONF + "?op=edit").Code; got != http.StatusForbidden {
+		t.Fatalf(".ghs.yml edit status = %d, want %d", got, http.StatusForbidden)
+	}
+
+	server.Upload = false
+	if got := get("/note.txt?op=edit").Code; got != http.StatusForbidden {
+		t.Fatalf("edit page without upload permission status = %d, want %d", got, http.StatusForbidden)
+	}
+	if got := post("note.txt", []byte("forbidden")).Code; got != http.StatusForbidden {
+		t.Fatalf("save without upload permission status = %d, want %d", got, http.StatusForbidden)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "note.txt")); err != nil || string(data) != "hello" {
+		t.Fatalf("forbidden save changed the file: %v, %q", err, data)
+	}
+	server.Upload = true
+
+	// Saving posts the textarea content back through the existing upload endpoint.
+	if got := post("note.txt", []byte("edited content")).Code; got != http.StatusOK {
+		t.Fatalf("save status = %d, want %d", got, http.StatusOK)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "note.txt")); err != nil || string(data) != "edited content" {
+		t.Fatalf("saved file content = %q, want %q (err %v)", data, "edited content", err)
+	}
+}
+
+func TestEditFileWiring(t *testing.T) {
+	page, err := os.ReadFile("assets/edit.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`id="editor"`,
+		`id="save-button"`,
+		"?raw=true",
+		"new FormData()",
+		"beforeunload",
+		`method: "POST"`,
+	} {
+		if !strings.Contains(string(page), want) {
+			t.Fatalf("assets/edit.html must contain %q", want)
+		}
+	}
+
+	script, err := os.ReadFile("assets/js/index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"var editableExtensions =",
+		"isEditable: function",
+		"editFile: function",
+	} {
+		if !strings.Contains(string(script), want) {
+			t.Fatalf("assets/js/index.js must contain %q", want)
+		}
+	}
+
+	list, err := os.ReadFile("assets/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`v-if="auth.upload && isEditable(f.name)"`,
+		`?op=edit`,
+	} {
+		if !strings.Contains(string(list), want) {
+			t.Fatalf("assets/index.html must contain %q", want)
+		}
+	}
+
+	style, err := os.ReadFile("assets/css/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{".editor-area", "monospace"} {
+		if !strings.Contains(string(style), want) {
+			t.Fatalf("assets/css/style.css must contain %q", want)
+		}
+	}
+
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), "[x] Edit file support (requires `--upload`)") {
+		t.Fatal("README.md must tick Edit file support and note the --upload requirement")
 	}
 }
 
