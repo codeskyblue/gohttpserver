@@ -92,6 +92,44 @@ func versionMessage() string {
 	return buf.String()
 }
 
+// Changelog: 20261216-1613 scalar flags accept repeats and the last occurrence wins (lastWins* value types)
+
+// lastWinsInt, lastWinsString and lastWinsBool are kingpin values that report
+// IsCumulative, so kingpin accepts a repeated flag and each occurrence overwrites
+// the target. Later command-line arguments therefore override earlier ones.
+type lastWinsInt struct{ p *int }
+
+func (v lastWinsInt) Set(s string) error {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return err
+	}
+	*v.p = n
+	return nil
+}
+func (v lastWinsInt) String() string     { return strconv.Itoa(*v.p) }
+func (v lastWinsInt) IsCumulative() bool { return true }
+
+type lastWinsString struct{ p *string }
+
+func (v lastWinsString) Set(s string) error { *v.p = s; return nil }
+func (v lastWinsString) String() string     { return *v.p }
+func (v lastWinsString) IsCumulative() bool { return true }
+
+type lastWinsBool struct{ p *bool }
+
+func (v lastWinsBool) Set(s string) error {
+	b, err := strconv.ParseBool(s)
+	if err != nil {
+		return err
+	}
+	*v.p = b
+	return nil
+}
+func (v lastWinsBool) String() string     { return strconv.FormatBool(*v.p) }
+func (v lastWinsBool) IsBoolFlag() bool   { return true }
+func (v lastWinsBool) IsCumulative() bool { return true }
+
 func parseFlags() error {
 	// initial default conf
 	gcfg.Root = "./"
@@ -108,25 +146,25 @@ func parseFlags() error {
 	kingpin.HelpFlag.Short('h')
 	kingpin.Version(versionMessage())
 	kingpin.Flag("conf", "config file path, yaml format").FileVar(&gcfg.Conf)
-	kingpin.Flag("root", "root directory, default ./").Short('r').StringVar(&gcfg.Root)
-	kingpin.Flag("prefix", "url prefix, eg /foo").StringVar(&gcfg.Prefix)
-	kingpin.Flag("port", "listen port, default 8000").IntVar(&gcfg.Port)
-	kingpin.Flag("addr", "listen address, eg 127.0.0.1:8000").Short('a').StringVar(&gcfg.Addr)
-	kingpin.Flag("cert", "tls cert.pem path").StringVar(&gcfg.Cert)
-	kingpin.Flag("key", "tls key.pem path").StringVar(&gcfg.Key)
-	kingpin.Flag("auth-type", "Auth type <http|openid>").StringVar(&gcfg.Auth.Type)
+	kingpin.Flag("root", "root directory, default ./").Short('r').SetValue(lastWinsString{&gcfg.Root})
+	kingpin.Flag("prefix", "url prefix, eg /foo").SetValue(lastWinsString{&gcfg.Prefix})
+	kingpin.Flag("port", "listen port, default 8000").SetValue(lastWinsInt{&gcfg.Port})
+	kingpin.Flag("addr", "listen address, eg 127.0.0.1:8000").Short('a').SetValue(lastWinsString{&gcfg.Addr})
+	kingpin.Flag("cert", "tls cert.pem path").SetValue(lastWinsString{&gcfg.Cert})
+	kingpin.Flag("key", "tls key.pem path").SetValue(lastWinsString{&gcfg.Key})
+	kingpin.Flag("auth-type", "Auth type <http|openid>").SetValue(lastWinsString{&gcfg.Auth.Type})
 	kingpin.Flag("auth-http", "HTTP basic auth (ex: user:pass)").StringsVar(&gcfg.Auth.HTTP)
-	kingpin.Flag("auth-openid", "OpenID auth identity url").StringVar(&gcfg.Auth.OpenID)
-	kingpin.Flag("theme", "web theme, one of <black|green>").StringVar(&gcfg.Theme)
-	kingpin.Flag("upload", "enable upload support").BoolVar(&gcfg.Upload)
-	kingpin.Flag("delete", "enable delete support").BoolVar(&gcfg.Delete)
-	kingpin.Flag("xheaders", "used when behide nginx").BoolVar(&gcfg.XHeaders)
-	kingpin.Flag("debug", "enable debug mode").BoolVar(&gcfg.Debug)
-	kingpin.Flag("plistproxy", "plist proxy when server is not https").Short('p').StringVar(&gcfg.PlistProxy)
-	kingpin.Flag("title", "server title").StringVar(&gcfg.Title)
-	kingpin.Flag("google-tracker-id", "set to empty to disable it").StringVar(&gcfg.GoogleTrackerID)
-	kingpin.Flag("deep-path-max-depth", "set to -1 to not combine dirs").IntVar(&gcfg.DeepPathMaxDepth)
-	kingpin.Flag("no-index", "disable indexing").BoolVar(&gcfg.NoIndex)
+	kingpin.Flag("auth-openid", "OpenID auth identity url").SetValue(lastWinsString{&gcfg.Auth.OpenID})
+	kingpin.Flag("theme", "web theme, one of <black|green>").SetValue(lastWinsString{&gcfg.Theme})
+	kingpin.Flag("upload", "enable upload support").SetValue(lastWinsBool{&gcfg.Upload})
+	kingpin.Flag("delete", "enable delete support").SetValue(lastWinsBool{&gcfg.Delete})
+	kingpin.Flag("xheaders", "used when behide nginx").SetValue(lastWinsBool{&gcfg.XHeaders})
+	kingpin.Flag("debug", "enable debug mode").SetValue(lastWinsBool{&gcfg.Debug})
+	kingpin.Flag("plistproxy", "plist proxy when server is not https").Short('p').SetValue(lastWinsString{&gcfg.PlistProxy})
+	kingpin.Flag("title", "server title").SetValue(lastWinsString{&gcfg.Title})
+	kingpin.Flag("google-tracker-id", "set to empty to disable it").SetValue(lastWinsString{&gcfg.GoogleTrackerID})
+	kingpin.Flag("deep-path-max-depth", "set to -1 to not combine dirs").SetValue(lastWinsInt{&gcfg.DeepPathMaxDepth})
+	kingpin.Flag("no-index", "disable indexing").SetValue(lastWinsBool{&gcfg.NoIndex})
 
 	kingpin.Parse() // first parse conf
 
